@@ -1,0 +1,113 @@
+# Pavilion — Cloud Build CI/CD Pipeline
+#
+# Triggered automatically on push to main branch via Cloud Build trigger.
+# Builds the Docker image, pushes to Artifact Registry, and deploys to Cloud Run.
+#
+# Setup:
+#   gcloud builds triggers create github \
+#     --repo-name=pavilion \
+#     --repo-owner=YOUR_GITHUB_USERNAME \
+#     --branch-pattern=^main$ \
+#     --build-config=infrastructure/cloudbuild.yaml
+#
+# Manual trigger:
+#   gcloud builds submit --config infrastructure/cloudbuild.yaml
+
+substitutions:
+  _REGION: us-central1
+  _SERVICE_NAME: pavilion-backend
+  _REPOSITORY: pavilion
+  _IMAGE: pavilion-backend
+
+steps:
+  # ── Step 1: Build the Docker image ─────────────────────────────────────────
+  - name: gcr.io/cloud-builders/docker
+    id: build
+    args:
+      - build
+      - --tag
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:$COMMIT_SHA
+      - --tag
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:latest
+      - --cache-from
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:latest
+      - --file
+      - backend/Dockerfile
+      - backend/
+    waitFor: ["-"]
+
+  # ── Step 2: Push image to Artifact Registry ─────────────────────────────────
+  - name: gcr.io/cloud-builders/docker
+    id: push-sha
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:$COMMIT_SHA
+    waitFor: [build]
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-latest
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:latest
+    waitFor: [build]
+
+  # ── Step 3: Deploy to Cloud Run ─────────────────────────────────────────────
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: deploy
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:$COMMIT_SHA
+      - --region
+      - ${_REGION}
+      - --platform
+      - managed
+      - --allow-unauthenticated
+      - --memory
+      - 512Mi
+      - --cpu
+      - "1"
+      - --min-instances
+      - "0"
+      - --max-instances
+      - "10"
+      - --concurrency
+      - "80"
+      - --timeout
+      - "60s"
+      - --set-env-vars
+      - GCP_PROJECT_ID=$PROJECT_ID,GCP_REGION=${_REGION},DEMO_MODE=false
+      - --set-secrets
+      - CRICBUZZ_RAPIDAPI_KEY=CRICBUZZ_RAPIDAPI_KEY:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest
+      - --service-account
+      - pavilion-backend@$PROJECT_ID.iam.gserviceaccount.com
+    waitFor: [push-sha]
+
+  # ── Step 4: Run smoke test against the deployed service ─────────────────────
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: smoke-test
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        SERVICE_URL=$(gcloud run services describe ${_SERVICE_NAME} \
+          --region=${_REGION} \
+          --format='value(status.url)')
+        echo "Smoke testing: $SERVICE_URL/health"
+        curl --fail --silent "$SERVICE_URL/health" | grep -q '"status":"ok"'
+        echo "✅ Smoke test passed"
+    waitFor: [deploy]
+
+# Store the built image in Artifact Registry
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:$COMMIT_SHA
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:latest
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_MEDIUM
+
+timeout: 1200s  # 20 minute build timeout

@@ -1,0 +1,106 @@
+# Pavilion — Cloud Run Service Configuration
+#
+# Declarative service definition for the Pavilion backend.
+# Deploy with:
+#   gcloud run services replace infrastructure/cloudrun.yaml --region=us-central1
+#
+# Or let cloudbuild.yaml handle deployment automatically on push to main.
+
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: pavilion-backend
+  labels:
+    app: pavilion
+    environment: production
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/description: "Pavilion AI Cricket Companion — FastAPI Backend"
+
+spec:
+  template:
+    metadata:
+      annotations:
+        # Scaling — scale to zero when no traffic, max 10 instances
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "10"
+        # CPU is always allocated during request processing
+        run.googleapis.com/cpu-throttling: "true"
+        # Startup CPU boost helps cold starts
+        run.googleapis.com/startup-cpu-boost: "true"
+
+    spec:
+      # Dedicated service account with least-privilege IAM roles
+      serviceAccountName: pavilion-backend@PROJECT_ID.iam.gserviceaccount.com
+
+      # 60-second request timeout (covers Gemini + TTS pipeline)
+      timeoutSeconds: 60
+
+      # One container per instance
+      containerConcurrency: 80
+
+      containers:
+        - name: pavilion-backend
+          image: us-central1-docker.pkg.dev/PROJECT_ID/pavilion/pavilion-backend:latest
+
+          ports:
+            - name: http1
+              containerPort: 8080
+
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+
+          env:
+            # Non-sensitive config — set directly
+            - name: GCP_REGION
+              value: us-central1
+            - name: DEMO_MODE
+              value: "false"
+            - name: BQ_DATASET
+              value: pavilion_analytics
+            - name: CORS_ORIGINS
+              value: "https://pavilion-app.web.app,http://localhost:3000"
+
+            # Project ID injected at deploy time
+            - name: GCP_PROJECT_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace  # Cloud Run sets this to project ID
+
+            # Sensitive config — pulled from Secret Manager
+            - name: CRICBUZZ_RAPIDAPI_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: CRICBUZZ_RAPIDAPI_KEY
+                  key: latest
+
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: GEMINI_API_KEY
+                  key: latest
+
+          # Liveness probe — restart container if /health stops responding
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+
+          # Startup probe — wait up to 40s for cold start
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 8
+
+  traffic:
+    # 100% traffic to the latest revision
+    - percent: 100
+      latestRevision: true

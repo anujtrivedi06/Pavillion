@@ -1,0 +1,26 @@
+# Pavilion Backend — Python Dependencies
+# Deployed on Google Cloud Run (Python 3.11)
+
+# ── Web framework ──────────────────────────────────────────────────────────────
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+pydantic==2.7.1
+
+# ── Google Cloud — AI ──────────────────────────────────────────────────────────
+google-generativeai==0.5.4
+google-cloud-aiplatform==1.71.1
+vertexai==1.71.1
+
+# ── Google Cloud — Infrastructure ─────────────────────────────────────────────
+google-cloud-texttospeech==2.16.3
+google-cloud-pubsub==2.21.1
+google-cloud-firestore==2.16.0
+google-cloud-bigquery==3.22.0
+google-cloud-storage==2.17.0
+google-cloud-secret-manager==2.20.0
+
+# ── HTTP client (Cricbuzz RapidAPI polling) ────────────────────────────────────
+httpx==0.27.0
+
+# ── Utilities ─────────────────────────────────────────────────────────────────
+python-dotenv==1.0.1

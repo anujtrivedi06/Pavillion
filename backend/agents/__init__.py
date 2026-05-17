@@ -1,0 +1,1 @@
+# Pavilion agents package — lazy imports to avoid circular dependencies
